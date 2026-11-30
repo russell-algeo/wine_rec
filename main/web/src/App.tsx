@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { SnapController } from './snap-controller';
 import { SnapNav } from './SnapNav';
 import { createEagerUpload, type EagerUpload } from './eager-upload';
+import { uploadPhoto, uploadProgressLabel, type UploadProgress } from './photo-upload';
 import { recommendationEvidence, recommendationDisplay } from './recommendation-evidence';
 import { compareRecommendationFit, hasComparableFit, hasComparableTaste } from '@wine-rec/contracts';
 
@@ -367,6 +368,9 @@ export function App() {
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
   const eagerUploadRef = useRef<EagerUpload<CreateAnalysisResponse> | null>(null);
+  // Progress of the in-flight photo upload; null when no photo upload is pending.
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const uploadTokenRef = useRef(0);
   useEffect(() => () => { eagerUploadRef.current?.cancel(); }, []);
   const isLiveReranking = Boolean(analysis && !preferencesEqual(preferences, loadedPreferences));
   const baseRecommendations = isLiveReranking && analysis
@@ -581,12 +585,7 @@ export function App() {
     if (!upload) {
       let uploadPromise: Promise<CreateAnalysisResponse> | null = null;
       if (selectedFile) {
-        const formData = new FormData();
-        formData.set("file", selectedFile);
-        uploadPromise = getJson<CreateAnalysisResponse>("/api/uploads", {
-          method: "POST",
-          body: formData,
-        });
+        uploadPromise = startPhotoUpload(selectedFile);
       } else if (pendingUrl) {
         uploadPromise = getJson<CreateAnalysisResponse>("/api/urls", {
           method: "POST",
@@ -649,6 +648,19 @@ export function App() {
     const upload = eagerUploadRef.current;
     eagerUploadRef.current = null;
     upload?.cancel();
+    uploadTokenRef.current += 1;
+    setUploadProgress(null);
+  }
+
+  /** Shrink and upload a photo, tracking progress for the button label. */
+  function startPhotoUpload(file: File): Promise<CreateAnalysisResponse> {
+    const token = ++uploadTokenRef.current;
+    const report = (progress: UploadProgress | null) => {
+      if (uploadTokenRef.current === token) setUploadProgress(progress);
+    };
+    const promise = uploadPhoto<CreateAnalysisResponse>(`${apiBaseUrl}/api/uploads`, file, report);
+    void promise.then(() => report(null), () => report(null));
+    return promise;
   }
 
   function trackEagerUpload(promise: Promise<CreateAnalysisResponse>, kind: "file" | "url") {
@@ -725,13 +737,7 @@ export function App() {
     setPendingUrl(null);
     if (file) {
       setFilePreviewUrl(URL.createObjectURL(file));
-      const formData = new FormData();
-      formData.set("file", file);
-      const promise = getJson<CreateAnalysisResponse>("/api/uploads", {
-        method: "POST",
-        body: formData,
-      });
-      trackEagerUpload(promise, "file");
+      trackEagerUpload(startPhotoUpload(file), "file");
     } else {
       setFilePreviewUrl(null);
     }
@@ -956,6 +962,12 @@ export function App() {
                         </div>
                       </div>
                       <p className="drop-zone-filename">{selectedFile.name}</p>
+                      {uploadProgress && (
+                        <p className="drop-zone-upload-status" role="status">
+                          <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
+                          {uploadProgressLabel(uploadProgress)}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <div className="drop-zone-prompt">
@@ -1035,7 +1047,12 @@ export function App() {
                         onClick={() => void handleIngestAnalyze()}
                         type="button"
                       >
-                        {busy ? "Starting…" : "Analyze →"}
+                        {busy ? (
+                          <>
+                            <span className="btn-spinner" aria-hidden="true" />
+                            <span className="btn-label" role="status">{uploadProgressLabel(uploadProgress)}</span>
+                          </>
+                        ) : "Analyze →"}
                       </button>
                     </>
                   ) : analysis ? (
@@ -1072,7 +1089,12 @@ export function App() {
                         onClick={() => void handleIngestAnalyze()}
                         type="button"
                       >
-                        {busy ? "Starting…" : "Analyze →"}
+                        {busy ? (
+                          <>
+                            <span className="btn-spinner" aria-hidden="true" />
+                            <span className="btn-label" role="status">{uploadProgressLabel(uploadProgress)}</span>
+                          </>
+                        ) : "Analyze →"}
                       </button>
                     </>
                   )}
