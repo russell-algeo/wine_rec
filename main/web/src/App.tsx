@@ -610,6 +610,9 @@ export function App() {
       if (eagerUploadRef.current === upload) eagerUploadRef.current = null;
       await launchAnalysis(result);
     } catch (cause) {
+      // Drop a failed upload so tapping Analyze again retries instead of
+      // re-reading the same rejected promise.
+      if (eagerUploadRef.current === upload) eagerUploadRef.current = null;
       setError(cause instanceof Error ? cause.message : "Failed to start analysis");
     } finally {
       setBusy(false);
