@@ -24,8 +24,8 @@
     "@fastify/swagger": "^9.4.2",
     "@fastify/swagger-ui": "^5.2.2",
     "@sparticuz/chromium-min": "^143.0.4",
-    "@upstash/qstash": "^2.9.0",
-    "@upstash/redis": "^1.37.0",
+    "@upstash/qstash": "^2.13.0",
+    "@upstash/redis": "^1.41.1",
     "@vercel/blob": "^2.3.1",
     "@wine-rec/contracts": "0.1.0",
     "@wine-rec/core": "0.1.0",
@@ -41,7 +41,7 @@
     "@types/node": "^22.13.10",
     "playwright": "^1.58.2",
     "tsx": "^4.19.2",
-    "vitest": "^3.0.8",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
   }
 }
