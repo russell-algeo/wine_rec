@@ -1,18 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_UPLOAD_EDGE, fitWithinEdge, prepareUploadFile, uploadProgressLabel } from './photo-upload';
+import { UPLOAD_LIMIT_BYTES, fitWithinEdge, needsShrink, prepareUploadFile, uploadProgressLabel } from './photo-upload';
 
 describe('photo upload sizing', () => {
-  it('leaves images within the edge limit alone', () => {
+  it('sends photos that fit the upload limit untouched, however many pixels', () => {
+    expect(needsShrink(1.8 * 1024 * 1024)).toBe(false);
+    expect(needsShrink(4.1 * 1000 * 1000)).toBe(false);
+    expect(needsShrink(UPLOAD_LIMIT_BYTES)).toBe(false);
+  });
+  it('shrinks only photos over the limit', () => {
+    expect(needsShrink(UPLOAD_LIMIT_BYTES + 1)).toBe(true);
+    expect(needsShrink(9 * 1024 * 1024)).toBe(true);
+  });
+  it('leaves images within the edge alone', () => {
     expect(fitWithinEdge(1240, 1700)).toBeNull();
-    expect(fitWithinEdge(MAX_UPLOAD_EDGE, 2400)).toBeNull();
+    expect(fitWithinEdge(4032, 3024)).toBeNull();
   });
-  it('scales a 12 MP portrait photo to the edge limit, keeping aspect', () => {
-    expect(fitWithinEdge(3024, 4032)).toEqual({ width: 2400, height: 3200 });
+  it('scales a 48 MP photo to the largest edge, keeping aspect', () => {
+    expect(fitWithinEdge(8064, 6048)).toEqual({ width: 4096, height: 3072 });
+    expect(fitWithinEdge(6048, 8064, 3200)).toEqual({ width: 2400, height: 3200 });
   });
-  it('scales a 24 MP landscape photo to the edge limit', () => {
-    expect(fitWithinEdge(5712, 4284)).toEqual({ width: 3200, height: 2400 });
-  });
-  it('sends PDFs unchanged without touching the DOM', async () => {
+  it('sends a small PDF unchanged without touching the DOM', async () => {
     const pdf = new File([new Uint8Array([37, 80, 68, 70])], 'list.pdf', { type: 'application/pdf' });
     await expect(prepareUploadFile(pdf)).resolves.toBe(pdf);
   });

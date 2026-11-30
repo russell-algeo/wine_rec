@@ -1,22 +1,31 @@
 /**
- * Shrinks large phone photos before upload and reports upload progress.
+ * Uploads a wine-list photo with progress, shrinking it only when it would not
+ * fit through the upload limit.
  *
- * Phone cameras produce 3-10 MB JPEGs (12-48 MP). The server OCR bounds its
- * baseline image to 2200x3200 anyway, so sending the full original only makes
- * the upload slow on mobile networks (and can exceed Vercel's 4.5 MB body cap).
+ * Server OCR works best on the original pixels: it crops the list out of the
+ * full-resolution photo before bounding it to 2200x3200. Re-encoding a photo
+ * that already fits measurably hurts small print (a Nov 30 test dropped 2 of 24
+ * wines), so photos under UPLOAD_LIMIT_BYTES are always sent untouched.
  */
 
-/** Longest edge kept after downscaling; matches the server's MAX_OCR_HEIGHT. */
-export const MAX_UPLOAD_EDGE = 3200;
-/** Files at or under this size are sent as-is unless they exceed MAX_UPLOAD_EDGE. */
-export const DOWNSCALE_MIN_BYTES = 1.5 * 1024 * 1024;
-const JPEG_QUALITY = 0.88;
+/** Vercel functions reject request bodies over 4.5 MB; leave room for multipart overhead. */
+export const UPLOAD_LIMIT_BYTES = 4 * 1024 * 1024;
+/** Longest edges tried, largest first, when a photo must shrink to fit. */
+export const SHRINK_EDGES = [4096, 3200, 2400] as const;
+/** Kept for callers that size previews; the largest edge a shrunk photo keeps. */
+export const MAX_UPLOAD_EDGE = SHRINK_EDGES[0];
+const JPEG_QUALITY = 0.92;
 
 export type UploadPhase = "preparing" | "uploading" | "processing";
 export type UploadProgress = { phase: UploadPhase; percent: number | null };
 
-/** Returns the target size that fits inside MAX_UPLOAD_EDGE, or null when no resize is needed. */
-export function fitWithinEdge(width: number, height: number, maxEdge = MAX_UPLOAD_EDGE) {
+/** True when a file is too large to upload as-is. */
+export function needsShrink(sizeBytes: number): boolean {
+  return sizeBytes > UPLOAD_LIMIT_BYTES;
+}
+
+/** Returns the target size that fits inside maxEdge, or null when no resize is needed. */
+export function fitWithinEdge(width: number, height: number, maxEdge: number = MAX_UPLOAD_EDGE) {
   const longest = Math.max(width, height);
   if (!(longest > maxEdge)) return null;
   const scale = maxEdge / longest;
@@ -38,31 +47,35 @@ function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
 }
 
 /**
- * Downscale a large photo to a JPEG no larger than MAX_UPLOAD_EDGE on its
- * longest side. PDFs, small files and anything the browser cannot decode are
- * returned unchanged, so this never blocks an upload.
+ * Send photos that fit the upload limit unchanged. Only a photo over the limit
+ * is re-encoded, at the largest size that fits. PDFs, GIFs, SVGs and anything
+ * the browser cannot decode are returned unchanged, so this never blocks an upload.
  */
 export async function prepareUploadFile(file: File): Promise<File> {
+  if (!needsShrink(file.size)) return file;
   if (!file.type.startsWith("image/") || file.type === "image/gif" || file.type === "image/svg+xml") {
     return file;
   }
   try {
     // <img> decoding applies EXIF orientation, so the canvas gets upright pixels.
     const image = await loadImage(file);
-    const target = fitWithinEdge(image.naturalWidth, image.naturalHeight);
-    if (!target && file.size <= DOWNSCALE_MIN_BYTES) return file;
-    const { width, height } = target ?? { width: image.naturalWidth, height: image.naturalHeight };
     const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) return file;
-    context.imageSmoothingQuality = "high";
-    context.drawImage(image, 0, 0, width, height);
-    const blob = await canvasToJpeg(canvas);
-    if (!blob || blob.size >= file.size) return file;
-    const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
-    return new File([blob], name, { type: "image/jpeg", lastModified: file.lastModified });
+    for (const edge of SHRINK_EDGES) {
+      const { width, height } =
+        fitWithinEdge(image.naturalWidth, image.naturalHeight, edge) ?? { width: image.naturalWidth, height: image.naturalHeight };
+      canvas.width = width;
+      canvas.height = height;
+      context.imageSmoothingQuality = "high";
+      context.drawImage(image, 0, 0, width, height);
+      const blob = await canvasToJpeg(canvas);
+      if (blob && !needsShrink(blob.size)) {
+        const name = file.name.replace(/\.[^.]+$/, "") + ".jpg";
+        return new File([blob], name, { type: "image/jpeg", lastModified: file.lastModified });
+      }
+    }
+    return file;
   } catch {
     return file;
   }
