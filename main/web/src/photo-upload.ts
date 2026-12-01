@@ -82,6 +82,9 @@ export async function prepareUploadFile(file: File): Promise<File> {
 }
 
 function errorMessage(xhr: XMLHttpRequest): string {
+  // Vercel answers an oversize body with its own plain-text 413 page, so
+  // check the status before reading the body.
+  if (xhr.status === 413) return "That photo is too large to upload. Try a smaller photo or a screenshot.";
   const contentType = xhr.getResponseHeader("content-type") ?? "";
   const body = typeof xhr.responseText === "string" ? xhr.responseText : "";
   if (contentType.includes("application/json")) {
@@ -95,7 +98,6 @@ function errorMessage(xhr: XMLHttpRequest): string {
   } else if (body.trim()) {
     return body.trim();
   }
-  if (xhr.status === 413) return "That photo is too large to upload. Try a smaller photo or a screenshot.";
   return `Request failed with ${xhr.status}`;
 }
 
