@@ -151,16 +151,3 @@ export async function uploadPhoto<T>(
   onProgress({ phase: "uploading", percent: 0 });
   return postFileWithProgress<T>(url, prepared, onProgress);
 }
-
-/** Button label for a pending upload. */
-export function uploadProgressLabel(progress: UploadProgress | null): string {
-  if (!progress) return "Starting analysis…";
-  switch (progress.phase) {
-    case "preparing":
-      return "Preparing photo…";
-    case "uploading":
-      return progress.percent === null ? "Uploading photo…" : `Uploading photo… ${progress.percent}%`;
-    case "processing":
-      return "Starting analysis…";
-  }
-}

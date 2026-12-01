@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UPLOAD_LIMIT_BYTES, fitWithinEdge, needsShrink, prepareUploadFile, uploadProgressLabel } from './photo-upload';
+import { UPLOAD_LIMIT_BYTES, fitWithinEdge, needsShrink, prepareUploadFile } from './photo-upload';
 
 describe('photo upload sizing', () => {
   it('sends photos that fit the upload limit untouched, however many pixels', () => {
@@ -22,15 +22,5 @@ describe('photo upload sizing', () => {
   it('sends a small PDF unchanged without touching the DOM', async () => {
     const pdf = new File([new Uint8Array([37, 80, 68, 70])], 'list.pdf', { type: 'application/pdf' });
     await expect(prepareUploadFile(pdf)).resolves.toBe(pdf);
-  });
-});
-
-describe('upload progress label', () => {
-  it('describes each phase', () => {
-    expect(uploadProgressLabel({ phase: 'preparing', percent: null })).toBe('Preparing photo…');
-    expect(uploadProgressLabel({ phase: 'uploading', percent: 42 })).toBe('Uploading photo… 42%');
-    expect(uploadProgressLabel({ phase: 'uploading', percent: null })).toBe('Uploading photo…');
-    expect(uploadProgressLabel({ phase: 'processing', percent: null })).toBe('Starting analysis…');
-    expect(uploadProgressLabel(null)).toBe('Starting analysis…');
   });
 });

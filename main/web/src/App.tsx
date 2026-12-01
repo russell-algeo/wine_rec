@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { SnapController } from './snap-controller';
 import { SnapNav } from './SnapNav';
 import { createEagerUpload, type EagerUpload } from './eager-upload';
-import { uploadPhoto, uploadProgressLabel, type UploadProgress } from './photo-upload';
+import { uploadPhoto, type UploadProgress } from './photo-upload';
 import { recommendationEvidence, recommendationDisplay } from './recommendation-evidence';
 import { compareRecommendationFit, hasComparableFit, hasComparableTaste } from '@wine-rec/contracts';
 
@@ -118,6 +118,8 @@ type AnalysisProgress = {
   total: number;
   fraction: number | null;
   status: AnalysisRun["status"];
+  /** Overrides the count on the right, e.g. an upload percentage. */
+  countLabel?: string;
 };
 type PriceFilterBounds = {
   min: number;
@@ -371,6 +373,11 @@ export function App() {
   // Progress of the in-flight photo upload; null when no photo upload is pending.
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const uploadTokenRef = useRef(0);
+  // The photo upload shown under Results after Analyze, before the analysis
+  // exists: "uploading" while it runs, "failed" with a message and a retry.
+  const [resultsUpload, setResultsUpload] = useState<
+    { status: "uploading" } | { status: "failed"; message: string } | null
+  >(null);
   useEffect(() => () => { eagerUploadRef.current?.cancel(); }, []);
   const isLiveReranking = Boolean(analysis && !preferencesEqual(preferences, loadedPreferences));
   const baseRecommendations = isLiveReranking && analysis
@@ -422,9 +429,12 @@ export function App() {
     selectedResultSectionId === allResultSectionsId
       ? resultSections
       : resultSections.filter((section) => section.id === selectedResultSectionId);
-  const analysisProgress = getAnalysisProgress(analysis);
+  const analysisProgress = resultsUpload
+    ? getUploadProgress(resultsUpload, uploadProgress)
+    : getAnalysisProgress(analysis);
   const hasActiveAnalysis = Boolean(
-    analysisState && !terminalAnalysisStatuses.has(analysisState.status),
+    (analysisState && !terminalAnalysisStatuses.has(analysisState.status)) ||
+      resultsUpload?.status === "uploading",
   );
 
   function updatePreference(dimension: TasteDimension, value: number) {
@@ -580,6 +590,18 @@ export function App() {
     setPreferences(confirmedPrefs);
     prepareAnalysis(confirmedPrefs);
 
+    // A photo goes straight to Results, where its upload shows as the first
+    // processing step. The upload itself started in the background on Next.
+    if (selectedFile) {
+      const pending = eagerUploadRef.current;
+      const photoUpload = pending?.kind === "file"
+        ? pending
+        : trackEagerUpload(startPhotoUpload(selectedFile), "file");
+      setInNewAnalysisFlow(false);
+      await finishPhotoUpload(photoUpload);
+      return;
+    }
+
     // Use the in-flight eager promise if available; otherwise start fresh (same as before)
     let upload = eagerUploadRef.current;
     if (!upload) {
@@ -621,7 +643,51 @@ export function App() {
     setInNewAnalysisFlow(false);
   }
 
+  /** Show a photo upload under Results until its analysis starts, or fails. */
+  async function finishPhotoUpload(upload: EagerUpload<CreateAnalysisResponse>) {
+    setError(null);
+    setAnalysisState(null);
+    setAnalysis(null);
+    setResultsUpload({ status: "uploading" });
+    setTimeout(() => {
+      snapControllerRef.current?.snapTo(2);
+    }, 50);
+
+    let result: CreateAnalysisResponse | null;
+    try {
+      result = await upload.adopt();
+    } catch (cause) {
+      // Drop the failed upload so Try again starts a fresh one.
+      if (eagerUploadRef.current === upload) eagerUploadRef.current = null;
+      setResultsUpload({
+        status: "failed",
+        message: cause instanceof Error ? cause.message : "Upload failed. Check your connection and try again.",
+      });
+      return;
+    }
+    if (!result) {
+      // Removed or replaced while the upload was pending.
+      setResultsUpload(null);
+      return;
+    }
+    if (eagerUploadRef.current === upload) eagerUploadRef.current = null;
+    try {
+      await launchAnalysis(result);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Failed to start analysis");
+    } finally {
+      setResultsUpload(null);
+    }
+  }
+
+  function retryPhotoUpload() {
+    if (!selectedFile) return;
+    cancelEagerAnalysis();
+    void finishPhotoUpload(trackEagerUpload(startPhotoUpload(selectedFile), "file"));
+  }
+
   function handleNewAnalysis() {
+    setResultsUpload(null);
     cancelEagerAnalysis();
     setOnboardingStep(1);
     setStepTwoIsConfirmMode(false);
@@ -740,7 +806,6 @@ export function App() {
     setPendingUrl(null);
     if (file) {
       setFilePreviewUrl(URL.createObjectURL(file));
-      trackEagerUpload(startPhotoUpload(file), "file");
     } else {
       setFilePreviewUrl(null);
     }
@@ -760,7 +825,14 @@ export function App() {
     );
     setOnboardingStep(2);
 
-    // Eager URL upload — only fires for URL path; file path already handled in handleFileChange
+    // Start the photo upload in the background while the user picks their
+    // taste; Results shows its progress after Analyze. Going Back and Next
+    // again keeps the upload already running for the same photo.
+    if (selectedFile && eagerUploadRef.current?.kind !== "file") {
+      trackEagerUpload(startPhotoUpload(selectedFile), "file");
+    }
+
+    // Eager URL upload — only fires for URL path
     if (pendingUrl && !selectedFile) {
       cancelEagerAnalysis(); // cancel any stale eager analysis first
       const promise = getJson<CreateAnalysisResponse>("/api/urls", {
@@ -965,12 +1037,6 @@ export function App() {
                         </div>
                       </div>
                       <p className="drop-zone-filename">{selectedFile.name}</p>
-                      {uploadProgress && (
-                        <p className="drop-zone-upload-status" role="status">
-                          <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
-                          {uploadProgressLabel(uploadProgress)}
-                        </p>
-                      )}
                     </div>
                   ) : (
                     <div className="drop-zone-prompt">
@@ -1050,12 +1116,7 @@ export function App() {
                         onClick={() => void handleIngestAnalyze()}
                         type="button"
                       >
-                        {busy ? (
-                          <>
-                            <span className="btn-spinner" aria-hidden="true" />
-                            <span className="btn-label" role="status">{uploadProgressLabel(uploadProgress)}</span>
-                          </>
-                        ) : "Analyze →"}
+                        {busy ? "Starting…" : "Analyze →"}
                       </button>
                     </>
                   ) : analysis ? (
@@ -1092,12 +1153,7 @@ export function App() {
                         onClick={() => void handleIngestAnalyze()}
                         type="button"
                       >
-                        {busy ? (
-                          <>
-                            <span className="btn-spinner" aria-hidden="true" />
-                            <span className="btn-label" role="status">{uploadProgressLabel(uploadProgress)}</span>
-                          </>
-                        ) : "Analyze →"}
+                        {busy ? "Starting…" : "Analyze →"}
                       </button>
                     </>
                   )}
@@ -1109,7 +1165,6 @@ export function App() {
         </section>
 
         {/* ── Analysis progress / status ── */}
-        {error ? <p className="error">{error}</p> : null}
         {analysisNotice ? <p className="helper">{analysisNotice}</p> : null}
 
         {/* ── Image break: bottles on concrete ── */}
@@ -1286,9 +1341,10 @@ export function App() {
               ) : null}
             </div>
             {error ? <p className="error">{error}</p> : null}
-            {!analysis ? <p className="helper">No analysis yet.</p> : null}
+            {!analysis && !resultsUpload ? <p className="helper">No analysis yet.</p> : null}
             {analysisProgress && analysisProgress.status !== "completed" ? (
               <AnalysisProgressPanel
+                onRetry={resultsUpload?.status === "failed" && selectedFile ? retryPhotoUpload : undefined}
                 progress={analysisProgress}
               />
             ) : null}
@@ -1436,6 +1492,55 @@ function normalizeUrlInput(input: string): string {
   return `https://${trimmed}`;
 }
 
+/** The photo upload, shown as the first processing step under Results. */
+function getUploadProgress(
+  upload: { status: "uploading" } | { status: "failed"; message: string },
+  progress: UploadProgress | null,
+): AnalysisProgress {
+  if (upload.status === "failed") {
+    return {
+      title: "Upload failed",
+      // The title already says it failed; keep only the advice.
+      detail: upload.message.replace(/^Upload failed[.:]\s*/i, "") || upload.message,
+      processed: 0,
+      total: 0,
+      fraction: null,
+      status: "failed",
+    };
+  }
+  if (progress?.phase === "preparing") {
+    return {
+      title: "Preparing photo",
+      detail: "Shrinking a large photo so it uploads faster.",
+      processed: 0,
+      total: 0,
+      fraction: null,
+      status: "uploaded",
+      countLabel: "Upload",
+    };
+  }
+  if (progress?.phase === "uploading") {
+    return {
+      title: "Uploading photo",
+      detail: "Sending your wine list. OCR starts as soon as it arrives.",
+      processed: 0,
+      total: 0,
+      fraction: progress.percent === null ? null : progress.percent / 100,
+      status: "uploaded",
+      countLabel: progress.percent === null ? "Upload" : `${progress.percent}%`,
+    };
+  }
+  return {
+    title: "Starting analysis",
+    detail: "Photo uploaded. Handing it to the worker for OCR.",
+    processed: 0,
+    total: 0,
+    fraction: null,
+    status: "uploaded",
+    countLabel: "100%",
+  };
+}
+
 function getAnalysisProgress(analysis: AnalysisRun | null): AnalysisProgress | null {
   if (!analysis) {
     return null;
@@ -1571,17 +1676,18 @@ function formatMenuContext(
 function AnalysisProgressPanel(props: {
   progress: AnalysisProgress;
   onCancel?: () => void;
+  onRetry?: (() => void) | undefined;
   canCancel?: boolean;
   isCancelling?: boolean;
 }) {
-  const { canCancel = false, isCancelling = false, onCancel, progress } = props;
+  const { canCancel = false, isCancelling = false, onCancel, onRetry, progress } = props;
   const isIndeterminate =
     progress.fraction === null && progress.status !== "failed" && progress.status !== "canceled";
   const fillStyle =
     progress.fraction === null
       ? undefined
       : ({
-          width: `${Math.max(progress.fraction * 100, progress.processed > 0 ? 6 : 0)}%`,
+          width: `${Math.max(progress.fraction * 100, progress.processed > 0 || progress.countLabel ? 6 : 0)}%`,
         } as CSSProperties);
 
   return (
@@ -1596,7 +1702,9 @@ function AnalysisProgressPanel(props: {
           <p className="analysis-progress-detail">{progress.detail}</p>
         </div>
         <div className="analysis-progress-count">
-          {progress.total > 0 ? (
+          {progress.countLabel ? (
+            <strong>{progress.countLabel}</strong>
+          ) : progress.total > 0 ? (
             <>
               <strong>{progress.processed}</strong>
               <span>/ {progress.total}</span>
@@ -1618,6 +1726,13 @@ function AnalysisProgressPanel(props: {
       >
         <span className="analysis-progress-fill" style={fillStyle} />
       </div>
+      {onRetry ? (
+        <div className="analysis-progress-actions">
+          <button className="action" onClick={onRetry} type="button">
+            Try again
+          </button>
+        </div>
+      ) : null}
       {canCancel ? (
         <div className="analysis-progress-actions">
           <button
