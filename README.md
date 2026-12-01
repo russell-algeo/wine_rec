@@ -96,6 +96,21 @@ If you do not want to install `xcodegen`, you can also create a new iOS app in X
 - Already-issued network requests cannot be retracted; other processes stop after observing the durable job state. No live provider verification is implied by offline tests.
 - The Lua race tests use actual source scripts in in-memory fakeredis/Lua, with no Redis server or network. They are optional unless the isolated Python test runtime is present. Install test-only `fakeredis==2.32.1 redis==8.1.0 lupa==2.8 sortedcontainers==2.4.0` into a directory, then set `WINE_REC_FAKEREDIS_PATH` to that directory for `cd main && npm test`. Confirm the terminal Lua test is not skipped.
 
+## Photo uploads in the web app
+
+- Picking a photo starts nothing. Tapping **Next** starts the upload in the background
+  (`main/web/src/photo-upload.ts`, XHR so progress events are available) while the taste
+  step is set.
+- Photos at or under the 4 MiB upload limit are sent untouched; only larger ones are
+  shrunk first. Re-encoding smaller photos lost wines on dense lists, so keep this rule.
+- After **Analyze**, Results shows the upload as the first processing step
+  ("Uploading photo" with a percent), then Running OCR. If it already finished during
+  the taste step, Results goes straight to Running OCR.
+- A failed upload shows "Upload failed" under Results with a **Try again** button that
+  re-sends the same photo. Vercel's plain-text 413 is turned into a friendly
+  "too large" message.
+- The picker and taste views carry no upload status by design.
+
 ## Archived Integration Notes
 
 The deprecated integrations below were removed from the live runtime on March 10, 2026 to keep the provider stack focused on the Playwright path. These notes are here so the options are easy to revisit later without keeping dormant code around.
