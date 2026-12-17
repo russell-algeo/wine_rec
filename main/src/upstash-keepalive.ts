@@ -3,7 +3,7 @@ import { scopedRedisKey } from "./deployment-scope.js";
 import { getHeaderValue } from "./vercel-utils.js";
 
 // Upstash archives free-tier databases that get no traffic for a few weeks.
-// A daily Vercel cron calls this to make one real write and read so the
+// A weekly Vercel cron calls this to make one real write and read so the
 // Production database always counts as active. It touches only this key.
 export const KEEPALIVE_KEY = "keepalive:upstash";
 

@@ -122,13 +122,14 @@ The deprecated integrations below were removed from the live runtime on March 10
 ## Keeping the Upstash database active
 
 Upstash archives a free-tier Redis database after a few weeks with no traffic
-(first notice for `wine-rec-production`: Dec 16, 2026). A daily Vercel cron in
-`main/vercel.json` calls `GET /api/cron/upstash-keepalive` at 16:00 UTC
-(Hobby runs it at some point in that hour). The route reads, writes and reads
+(first notice for `wine-rec-production`: Dec 16, 2026; Upstash's FAQ puts it at
+about 30 days without requests). A weekly Vercel cron in `main/vercel.json`
+calls `GET /api/cron/upstash-keepalive` on Thursdays at 16:00 UTC (Hobby runs
+it at some point in that hour), about four pings per 30-day window. The route reads, writes and reads
 back one key, `keepalive:upstash`, holding the run's ISO timestamp, and logs
 `Upstash keepalive {...}` with the previous and new value. It touches no other
 data and costs nothing on Vercel Hobby or Upstash free (three Redis commands a
-day).
+week).
 
 Who may call it: with no `CRON_SECRET` set (the current setup), the route
 answers only requests with Vercel's cron user agent, `vercel-cron/1.0`, and

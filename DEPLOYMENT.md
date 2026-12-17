@@ -65,7 +65,7 @@ Required runtime categories:
 - **OCR/browser:** `OCR_PROVIDER`, `OCR_SPACE_API_KEY`, `CHROMIUM_PACK_URL`
 - **Provider behavior:** `WINE_PROFILE_PROVIDER_ORDER`, `ENABLE_VIVINO_DIRECT`, `VIVINO_DIRECT_DELAY_MS`, `VIVINO_DIRECT_MAX_RETRIES`, `VIVINO_DIRECT_BACKOFF_MS`, `VIVINO_DIRECT_FETCH_TASTES`
 - **Serverless concurrency controls:** `ANALYSIS_CANDIDATE_CONCURRENCY`, `SERVERLESS_WORKER_MAX_PARALLEL`, `SERVERLESS_WORKER_INITIAL_JITTER_MAX_SECONDS`
-- **Upstash keepalive cron (optional, Production only):** `CRON_SECRET`. Not set today; when set, Vercel sends it as a bearer token to the daily `/api/cron/upstash-keepalive` cron in `main/vercel.json` and the route requires it. See the README section "Keeping the Upstash database active".
+- **Upstash keepalive cron (optional, Production only):** `CRON_SECRET`. Not set today; when set, Vercel sends it as a bearer token to the weekly `/api/cron/upstash-keepalive` cron in `main/vercel.json` and the route requires it. See the README section "Keeping the Upstash database active".
 
 Vercel supplies `VERCEL_URL` for the running deployment. The code uses it as the coordinator base URL and falls back to it only when the dedicated worker base URL is absent. The explicit worker URL and bypass secret must therefore describe the matching worker target for the environment being exercised.
 

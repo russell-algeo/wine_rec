@@ -6,7 +6,7 @@ import {
   type VercelResponseLike,
 } from "../../src/vercel-utils.js";
 
-// Daily Vercel cron (see main/vercel.json) that keeps the free Upstash Redis
+// Weekly Vercel cron (see main/vercel.json) that keeps the free Upstash Redis
 // database from being archived for inactivity.
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   if (req.method !== "GET") {
