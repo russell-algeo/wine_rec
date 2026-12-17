@@ -14,5 +14,11 @@
     "api/**/*.ts": {
       "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/upstash-keepalive",
+      "schedule": "0 16 * * *"
+    }
+  ]
 }

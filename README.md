@@ -119,6 +119,29 @@ The deprecated integrations below were removed from the live runtime on March 10
 - `wine-searcher`: This was a custom endpoint hook for Wine-Searcher style lookups. Revisit it if you get access to a stable wrapper that can add bottle metadata, merchant/price context, or broader catalog coverage than Vivino.
 - `spoonacular-style`: This was a description-based style fallback keyed off varietal or wine name. Revisit it only if you need a coarse textual style signal when exact bottle matching is impossible; it is too low-fidelity to be a primary recommendation source.
 
+## Keeping the Upstash database active
+
+Upstash archives a free-tier Redis database after a few weeks with no traffic
+(first notice for `wine-rec-production`: Dec 16, 2026). A daily Vercel cron in
+`main/vercel.json` calls `GET /api/cron/upstash-keepalive` at 16:00 UTC
+(Hobby runs it at some point in that hour). The route reads, writes and reads
+back one key, `keepalive:upstash`, holding the run's ISO timestamp, and logs
+`Upstash keepalive {...}` with the previous and new value. It touches no other
+data and costs nothing on Vercel Hobby or Upstash free (three Redis commands a
+day).
+
+Who may call it: with no `CRON_SECRET` set (the current setup), the route
+answers only requests with Vercel's cron user agent, `vercel-cron/1.0`, and
+returns 401 to everyone else. That keeps out crawlers and stray visits, but a
+user agent can be copied. For a strict check, add a random `CRON_SECRET` to the
+`wine-rec` project's Production environment and redeploy: Vercel then sends it
+as `Authorization: Bearer ...` and the route accepts only that.
+
+Crons run only on Production deployments, and a Preview would use its
+namespaced key anyway. To check the cron, open the `wine-rec` project's Cron
+Jobs settings in Vercel (it can also be run by hand there), or look for
+`Upstash keepalive` in the runtime logs within an hour of a run.
+
 ## Git workflow
 
 Authorized direct, non-forced pushes to `master` do not require a PR or approving GitHub review. The default-branch ruleset continues to block force pushes and branch deletion. Review changes and run the relevant checks before publishing; PRs remain optional. This workflow does not grant deployment approval or change the separate release safeguards in [DEPLOYMENT.md](DEPLOYMENT.md#deployment-safety).
