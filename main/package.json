@@ -14,7 +14,8 @@
     "dev:web": "npm run dev --workspace @wine-rec/web",
     "build:packages": "npm run build --workspace @wine-rec/contracts && npm run build --workspace @wine-rec/core",
     "build:web": "npm run build --workspace @wine-rec/web",
-    "vercel-build": "npm run build:packages && npm run build:web && rm -rf dist && mkdir -p dist && cp -R web/dist/. dist/",
+    "test:build-gate": "env -i PATH=\"$PATH\" HOME=\"$HOME\" npm test",
+    "vercel-build": "npm run test:build-gate && npm run build:packages && npm run build:web && rm -rf dist && mkdir -p dist && cp -R web/dist/. dist/",
     "test": "npm run build:packages && vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm run typecheck --workspace @wine-rec/web"
   },

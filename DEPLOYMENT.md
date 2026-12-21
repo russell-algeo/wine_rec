@@ -131,7 +131,8 @@ The checked-in helper `shared/scripts/benchmark-preview-analysis.sh` can drive a
 
 ## Deployment safety
 
-- Preview deployments, Vercel environment changes, production deployments, alias changes, and external-provider tests require Russell’s approval immediately before the action.
+- Pushing to `master` deploys Production through Vercel's Git integration. Since 2026-12-02 agents may push and let it deploy without asking, then tell Russell what was pushed (see `CLAUDE.md`, "Deployment and approvals"). Vercel environment changes, alias changes, manual CLI deployments and external-provider tests still require his approval immediately before the action.
+- Since 2026-12-21 a failing test stops the `wine-rec` Production deploy: `main`'s `vercel-build` runs `npm run test:build-gate` first, which is `npm test` with the build's environment variables cleared, so tests never see Production credentials. GitHub Actions (`.github/workflows/tests.yml`) runs the same tests and both typechecks on every push to `master`. The `wine-rec-chunk-worker` project is not gated this way.
 - Do not use `--prod`, `--yes`, `--force`, or inline environment values to bypass that approval.
 - Do not pull remote environments into `.env` files unless the destination, handling, and secret exposure risk were explicitly approved.
 - Preserve the public production alias used by iOS: `https://wine-rec.vercel.app`.

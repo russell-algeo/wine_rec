@@ -1,0 +1,39 @@
+name: tests
+
+# Runs the web/API test suite and both typechecks on every push to master and
+# on pull requests. Production also stops on a failing test: main's
+# vercel-build runs the same tests first (see DEPLOYMENT.md, "Deployment safety").
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install main
+        working-directory: main
+        run: npm ci --no-audit --no-fund
+      - name: Test main (vitest)
+        working-directory: main
+        run: npm test
+      - name: Typecheck main and web
+        working-directory: main
+        run: npm run typecheck
+      - name: Install worker
+        working-directory: worker
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck worker
+        working-directory: worker
+        run: npm run typecheck
