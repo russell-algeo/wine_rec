@@ -1,7 +1,7 @@
 name: tests
 
-# Runs the web/API test suite and both typechecks on every push to master and
-# on pull requests. Production also stops on a failing test: main's
+# Runs scripts/check.sh (the web/API tests and both typechecks) on every push
+# to master and on pull requests. Production also stops on a failing test: main's
 # vercel-build runs the same tests first (see DEPLOYMENT.md, "Deployment safety").
 on:
   push:
@@ -25,15 +25,9 @@ jobs:
       - name: Install main
         working-directory: main
         run: npm ci --no-audit --no-fund
-      - name: Test main (vitest)
-        working-directory: main
-        run: npm test
-      - name: Typecheck main and web
-        working-directory: main
-        run: npm run typecheck
       - name: Install worker
         working-directory: worker
         run: npm ci --no-audit --no-fund
-      - name: Typecheck worker
-        working-directory: worker
-        run: npm run typecheck
+      # Every pass/fail check lives in scripts/check.sh, so CI and sessions run the same thing.
+      - name: Run scripts/check.sh
+        run: bash scripts/check.sh

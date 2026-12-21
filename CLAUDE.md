@@ -11,3 +11,6 @@
 
 ## Deployment and approvals
 This is Russell Algeo's personal project. He is its only user; it has no other users or customers. Agents working for Russell may commit, merge and push to this repo's deploy branch, and let it deploy, without asking him first each time. After each push, tell Russell what was pushed so he is aware; no approval is needed. Still ask him first before changing or deleting Production data, force-pushing or rewriting history, or anything that costs money.
+
+## Checks
+Run every pass/fail check with `bash scripts/check.sh` (after `npm ci` in `main/` and `worker/`). CI runs the same script on every push to `master`, and main's Vercel build runs the tests before deploying.
