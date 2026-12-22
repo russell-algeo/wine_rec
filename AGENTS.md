@@ -1,24 +1,14 @@
 # Wine Rec
 
-Read [README.md](README.md) first, and [DEPLOYMENT.md](DEPLOYMENT.md) before any deploy or hosted-service work.
+## Pointers
 
-## Build and test
+- See README.md for setup, architecture, and usage.
+- See DEPLOYMENT.md before any deploy or hosted-service work.
+- See the vault note 10 Projects/Wine Rec.md for designs and decisions.
 
-- Install: `npm ci` in both `main/` and `worker/` (Node 24).
-- All checks: `bash scripts/check.sh`. No secrets or `.env` needed. CI runs the same script on every push to `master`, and main's Vercel build runs the tests before deploying.
-- Run locally without hosted services, from `main/`: `npm run dev:isolated`, and `npm run dev:isolated:web` in a second terminal.
+## Rules
 
-## Architecture
-
-- `main/`: web client (`web/`), public API and coordinator (`api/`, `src/`). Vercel project `wine-rec`.
-- `worker/`: chunk worker that enriches wines from the queue. Vercel project `wine-rec-chunk-worker`.
-- `ios/`: SwiftUI app that calls the main API.
-- `shared/`: local-only fixtures, uploads and helper scripts; never deployed.
-- An upload goes to the main API, which keeps state in Redis and queues signed jobs through QStash to the coordinator and the worker.
-
-## Conventions
-
-- TypeScript throughout. `main/` and `worker/` each have their own copy of `packages/` and of much of `src/`; when you change logic that exists in both, change both.
+- `main/` and `worker/` each have their own copy of `packages/` and of much of `src/`; when you change logic that exists in both, change both.
 
 ## Deployment and approvals
 
