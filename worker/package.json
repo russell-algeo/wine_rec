@@ -9,7 +9,7 @@
     "worker": "node --import tsx src/worker.ts",
     "worker:watch": "tsx watch src/worker.ts",
     "build:packages": "npm run build --workspace @wine-rec/contracts && npm run build --workspace @wine-rec/core",
-    "vercel-build": "npm run build:packages",
+    "vercel-build": "npm run typecheck && npm run build:packages",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
