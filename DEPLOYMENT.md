@@ -1,180 +1,186 @@
-# Vercel Deployment Runbook
+# Vercel deployment runbook
 
-This document describes the checked-in Wine Rec deployment contract. It is intentionally limited to durable architecture, configuration names, and verification steps. Current deployment state belongs to Vercel and the live repository, not this document.
+How Wine Rec is deployed, configured, tested on Preview and rolled back. It covers what stays true; for the current deployment, look at Vercel and the live repository.
 
-## Architecture
-
-Wine Rec has three source areas, but only two Vercel deployments:
-
-| Source area | Role | Deployment target |
-| --- | --- | --- |
-| `main/` | Web client, public API, coordinator functions, and the primary deployment bundle | Vercel project `wine-rec` |
-| `worker/` | Dedicated chunk-processing functions | Vercel project `wine-rec-chunk-worker` |
-| `ios/` | SwiftUI client | No Vercel deployment; its default API target is `https://wine-rec.vercel.app` |
-
-The `shared/` directory is local-only source material: fixtures, uploads, SQLite development state, and diagnostic scripts. It is not a Vercel deployment root.
-
-### Runtime flow
-
-1. A client submits an image, PDF, or URL to the `main/` API.
-2. The main application creates/tracks the analysis state in Upstash Redis and publishes signed work to QStash.
-3. The coordinator job targets `main/api/coordinator`, which is allowed up to 300 seconds.
-4. Candidate jobs target the dedicated `worker/api/chunk-worker` endpoint. QStash flow control, retries, and time-budget requeuing bound this work.
-5. Both Vercel projects verify QStash signatures before accepting job payloads. Worker failures return through signed `api/worker-failure` callbacks.
-6. OCR, browser-backed Vivino enrichment, ranking, and recommendation results are persisted and exposed through the main application API.
-
-`main/api/chunk-worker` exists and can process a worker payload, but the production topology is the dedicated worker project. Do not silently fall back to the main deployment by omitting `CHUNK_WORKER_BASE_URL`; doing so changes the intended isolation and capacity profile.
-
-## Verified Vercel topology
-
-All projects are owned by the `russell-algeos-projects` Vercel team.
-
-| Vercel project | Source root | Runtime | Production alias |
-| --- | --- | --- | --- |
-| `wine-rec` | `main` | Node `24.x` | `https://wine-rec.vercel.app` |
-| `wine-rec-chunk-worker` | `worker` | Node `24.x` | `https://wine-rec-chunk-worker.vercel.app` |
-
-The main project uses `main/vercel.json`:
-
-- `npm install`
-- `npm run vercel-build`
-- static output at `dist`
-- `api/coordinator.ts` has `maxDuration: 300`
-- other API routes have `maxDuration: 60`
-- Tesseract runtime assets are explicitly included with the coordinator bundle
-
-The worker project uses `worker/vercel.json`:
-
-- `npm install`
-- `npm run vercel-build`
-- function output rooted at `.`
-- `vercel-build` runs `npm run typecheck` first, so a type error fails the build (see "Deployment safety")
-- `api/chunk-worker.ts` has `maxDuration: 300` and the worker deployment sets `"fluid": true`, because Hobby allows 300 s only with Fluid compute. Invocations start new wines for up to `SERVERLESS_WORKER_TIME_BUDGET_MS` (default 170 s) before handing off. A Vivino lookup stops starting new searches `VIVINO_LOOKUP_BUDGET_MS` (default 60 s) after its first search returns, or after `VIVINO_LOOKUP_MAX_SEARCHES` (default 7). Fluid runs several invocations in one instance; they share one Chromium and take turns through `VivinoBrowser`'s one-task slot.
-- failure callback and other API routes have `maxDuration: 60`
-
-## Environment contract
-
-Never retrieve, print, commit, or copy environment values into this repository. Inspect variable names/scopes with the Vercel CLI, and make edits only with explicit approval.
-
-### Main application: `wine-rec`
-
-Required runtime categories:
-
-- **Queue and state:** `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `QSTASH_URL`, `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY`
-- **Cross-deployment routing:** `CHUNK_WORKER_BASE_URL`, `CHUNK_WORKER_VERCEL_AUTOMATION_BYPASS_SECRET`
-- **Upload persistence:** `BLOB_READ_WRITE_TOKEN`
-- **OCR/browser:** `OCR_PROVIDER`, `OCR_SPACE_API_KEY`, `CHROMIUM_PACK_URL`
-- **Provider behavior:** `WINE_PROFILE_PROVIDER_ORDER`, `ENABLE_VIVINO_DIRECT`, `VIVINO_DIRECT_DELAY_MS`, `VIVINO_DIRECT_MAX_RETRIES`, `VIVINO_DIRECT_BACKOFF_MS`, `VIVINO_DIRECT_FETCH_TASTES`
-- **Serverless concurrency controls:** `ANALYSIS_CANDIDATE_CONCURRENCY`, `SERVERLESS_WORKER_MAX_PARALLEL`, `SERVERLESS_WORKER_INITIAL_JITTER_MAX_SECONDS`
-- **Upstash keepalive cron (optional, Production only):** `CRON_SECRET`. Not set today; when set, Vercel sends it as a bearer token to the weekly `/api/cron/upstash-keepalive` cron in `main/vercel.json` and the route requires it. See the README section "Keeping the Upstash database active".
-
-Vercel supplies `VERCEL_URL` for the running deployment. The code uses it as the coordinator base URL and falls back to it only when the dedicated worker base URL is absent. The explicit worker URL and bypass secret must therefore describe the matching worker target for the environment being exercised.
-
-### Dedicated worker: `wine-rec-chunk-worker`
-
-Required runtime categories:
-
-- **Queue and state:** `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `QSTASH_URL`, `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY`
-- **Upload persistence:** `BLOB_READ_WRITE_TOKEN`
-- **OCR/browser:** `OCR_PROVIDER`, `OCR_SPACE_API_KEY`, `CHROMIUM_PACK_URL`
-- **Provider behavior:** `WINE_PROFILE_PROVIDER_ORDER`, `ENABLE_VIVINO_DIRECT`, `VIVINO_DIRECT_DELAY_MS`, `VIVINO_DIRECT_MAX_RETRIES`, `VIVINO_DIRECT_BACKOFF_MS`, `VIVINO_DIRECT_FETCH_TASTES`
-- **Invocation budget:** `SERVERLESS_WORKER_TIME_BUDGET_MS`
-
-The current Vercel configuration has several capacity settings scoped to production only. Preserve those scopes when changing an environment; do not assume preview receives the production budget or concurrency settings.
-
-A namespaced Preview (`WINE_REC_NAMESPACE`) is a small smoke test by default: one worker, no handoffs, no QStash retries and at most `WINE_REC_PREVIEW_PUBLISH_LIMIT` publications. Set `WINE_REC_PREVIEW_PRODUCTION_PARITY=true` on both Preview projects to drop those limits so Preview runs like Production; then also give Preview the Production capacity settings (`SERVERLESS_WORKER_MAX_PARALLEL`, `SERVERLESS_WORKER_INITIAL_JITTER_MAX_SECONDS`) and the worker project `CHUNK_WORKER_VERCEL_AUTOMATION_BYPASS_SECRET` so its handoffs reach the protected Preview worker. Redis keys stay namespaced either way.
-
-## Local CLI setup
-
-The top-level repository is not a Vercel project root. Link each deploy root independently and only to the existing project with the same name:
-
-```bash
-# Main web/API deployment
-cd main
-vercel link
-
-# Dedicated chunk worker deployment
-cd ../worker
-vercel link
-```
-
-Confirm the linked project name and root before accepting either prompt. Linking creates ignored `.vercel/project.json` metadata only; it does not deploy, modify remote settings, or pull environment values.
-
-Do not run `vercel` from the repository root: the root contains both deployable applications and can be mistaken for a new third project.
-
-## Build and validation
-
-Run the component-local checks before deploying:
-
-```bash
-cd main
-npm install
-npm run typecheck
-npm test
-npm run vercel-build
-
-cd ../worker
-npm install
-npm run typecheck
-npm run vercel-build
-```
-
-For a deployment-sensitive change, validate the full asynchronous path in a non-production environment:
-
-1. Confirm the main preview and the intended worker preview URLs.
-2. Confirm `CHUNK_WORKER_BASE_URL` targets that worker environment, not production or an unrelated preview.
-3. Use a representative non-private fixture to submit an analysis.
-4. Verify the analysis reaches the coordinator, enqueues chunk work, receives worker completion, and returns a result.
-5. Inspect deployment logs for both project deployments if the job stalls or fails.
-6. Validate provider behavior separately from pipeline completion: a rule-based fallback is resilience evidence, not a successful Vivino/provider-quality validation.
-
-The checked-in helper `shared/scripts/benchmark-preview-analysis.sh` can drive a preview analysis only when given an explicit base URL and safe fixture inputs. It does not replace the cross-deployment routing check above.
+| I want to... | Go to |
+|---|---|
+| Know what a push does and what needs approval | [Deployment safety](#deployment-safety) |
+| See the parts and their settings | [Architecture](#architecture), [Environment](#environment) |
+| Test before deploying | [Build and check](#build-and-check) |
+| Test on a Preview | [Preview tests on the shared Upstash](#preview-tests-on-the-shared-upstash) |
+| Make uploads private, or undo it | [Private uploads](#private-uploads) |
 
 ## Deployment safety
 
-- Pushing to `master` deploys Production through Vercel's Git integration. Since 2026-12-02 agents may push and let it deploy without asking, then tell Russell what was pushed (see `CLAUDE.md`, "Deployment and approvals"). Vercel environment changes, alias changes, manual CLI deployments and external-provider tests still require his approval immediately before the action.
-- Since 2026-12-21 a failing test stops the `wine-rec` Production deploy: `main`'s `vercel-build` runs `npm run test:build-gate` first, which is `npm test` with the build's environment variables cleared, so tests never see Production credentials. GitHub Actions (`.github/workflows/tests.yml`) runs `scripts/check.sh` (the same tests plus both typechecks) on every push to `master`; run it yourself with `bash scripts/check.sh` after `npm ci` in `main/` and `worker/`.
-- Since 2026-12-22 a push to `master` also deploys the `wine-rec-chunk-worker` project to Production, and a type error stops that deploy: `worker`'s `vercel-build` runs `npm run typecheck` before it builds. The worker has no tests of its own, and a failing test in `main/` does not stop the worker deploy. The two projects build independently, so one can go live while the other's build fails. Vercel builds one deployment at a time here, so either project's deploy may wait about 10 minutes for the other.
-- The worker project's Ignored Build Step (Vercel project setting) builds only `master` and `wine-rec-shared-preview-20261111`; pushes to any other branch are canceled. To build a worker Preview from another branch, set `ignoreCommand` in that branch's `worker/vercel.json`, which overrides the project setting for that branch only; don't merge it.
-- Do not use `--prod`, `--yes`, `--force`, or inline environment values to bypass that approval.
-- Do not pull remote environments into `.env` files unless the destination, handling, and secret exposure risk were explicitly approved.
-- Preserve the public production alias used by iOS: `https://wine-rec.vercel.app`.
+**A push to `master` deploys both projects to Production.** Agents may push and let it deploy without asking, then tell Russell what was pushed (`AGENTS.md`, "Deployment and approvals").
 
-## Live-state audit notes
+**These need Russell's approval right before the action:** changing Vercel environment settings or aliases, deploying by hand with the CLI, and testing against outside providers. Don't use `--prod`, `--yes`, `--force` or inline environment values to get around that. Don't pull remote environments into `.env` files unless the destination, the handling and the risk of exposing secrets were approved.
 
-Last audited from the Vercel CLI on 2026-08-10:
+**What stops a bad deploy:**
 
-- Both Vercel projects exist and report `Ready` production deployments.
-- The production `wine-rec` deployment exposes the expected API bundle, including coordinator and worker-compatible routes, in `iad1`.
-- The production worker exposes only chunk-worker and worker-failure functions in `iad1`.
-- Local clones are not Vercel-linked by default. Link deliberately as described above; never copy another clone's `.vercel` metadata or credentials.
+| Project | Stops on | Doesn't notice |
+|---|---|---|
+| `wine-rec` | A failing test: `vercel-build` runs `npm run test:build-gate`, which is `npm test` with the environment cleared, so tests never see Production credentials | A type error in the API code; only `scripts/check.sh` checks that |
+| `wine-rec-chunk-worker` | A type error: `vercel-build` runs `npm run typecheck` | A failing test in `main/`. The worker has no tests of its own |
 
-## Private uploads: activation and compatibility
+- The two build independently, so one can go live while the other fails. Vercel builds one at a time here, so either may wait about 10 minutes for the other.
+- GitHub Actions (`.github/workflows/tests.yml`) runs `scripts/check.sh`, the same tests plus both type checks, on every push to `master`.
+- The worker project builds only `master` and `wine-rec-shared-preview-20261111`, through its Ignored Build Step setting; other branches are cancelled. To build a worker Preview from another branch, set `ignoreCommand` in that branch's `worker/vercel.json`. It overrides the setting for that branch only. Don't merge it.
+- **To undo a bad deploy,** roll that project back to its previous Production deployment in Vercel; the two projects roll back separately. This moves the Production alias, so it needs Russell's approval. Afterwards, check that the next push goes live by itself. After one rollback, Vercel had stopped assigning the Production address, and the next deploy had to be promoted by hand.
+- Keep the address `https://wine-rec.vercel.app`. The iPhone app uses it.
 
-New uploads can use private Vercel Blob storage. This is opt-in and is not activated by deploying the code alone.
+## Architecture
 
-- `BLOB_UPLOAD_ACCESS=private` makes the main coordinator upload with private access and queue only `uploads/<job-id>`. The worker payload validates that path against its job ID and rejects mixed source references.
-- Unset or explicit `public` preserves the existing public bearer-link behavior. Any other value fails closed; there is no fallback from a private upload or authenticated read to public access.
-- Set `BLOB_READ_WRITE_TOKEN` to a credential for the matching **private store** on the intended main deployment. Changing the access option does not convert the existing public store.
-- Existing signed public-URL and base64 messages remain readable. A queued private reference uses an authenticated private read regardless of the current setting for new uploads.
-- The chunk worker consumes candidate state from Redis rather than raw upload bytes. Keep the source mirrored, but do not grant the worker a new private-store credential unless a verified execution path requires it.
-- Do not disclose blob URLs, retrieve historical images, migrate objects, replace the shared production/preview public credential, or remove the legacy public store as part of activation.
+| Folder | Role | Vercel project | Production address |
+| --- | --- | --- | --- |
+| `main/` | Web app, public API, coordinator | `wine-rec` | https://wine-rec.vercel.app |
+| `worker/` | Wine lookups | `wine-rec-chunk-worker` | https://wine-rec-chunk-worker.vercel.app |
+| `ios/` | iPhone app | none; it uses the `wine-rec` address | |
 
-### Least-access Preview trial
+Both projects belong to the Vercel team `russell-algeos-projects` and run Node 24.x in region `iad1`. `shared/` is local material and never deployed.
 
-Before acting, obtain approval for the exact candidate SHA, paired Preview projects, new private Preview store, branch-scoped environment changes, bounded non-private fixtures, and deletion of only those new test objects. Confirm Hobby/free-plan availability and limits at creation time; do not accept a paid upgrade.
+### How a request flows
 
-1. Keep production unchanged. Use a separate private Preview store and an isolated, healthy Preview Redis database shared only by this Preview pair.
-2. Scope the private Blob token and `BLOB_UPLOAD_ACCESS=private` to the intended main Preview branch. Do not auto-connect a store to all environments. Preserve the existing public credential and all production scopes.
-3. Preserve the worker project's Ignored Build Step (it builds only `master` and `wine-rec-shared-preview-20261111`). If an exact candidate Preview is canceled by that policy, use its **Redeploy** dialog and uncheck **Use project's Ignore Build Step** for that one redeploy. Verify target Preview and exact source SHA before submission. Do not redeploy the old production worker or assume a `projectSettings` API override is temporary.
-4. Confirm worker Preview readiness before configuring the main Preview's `CHUNK_WORKER_BASE_URL`, matching deployment-protection handling, signed QStash callbacks, and shared Preview Redis. Keep `ENABLE_VIVINO_DIRECT=false`, `WINE_PROFILE_PROVIDER_ORDER=rule-based`, and `OCR_PROVIDER=tesseract-js` for the trial.
-5. Submit only the separately approved non-private fixtures. Verify private PUT/GET, no public raw-image read, coordinator-to-worker completion, cancellation, result display, and legacy in-flight compatibility. A rule-based result validates the pipeline, not Vivino quality.
-6. Verify storage destination and queue references, record exact newly created test objects, and clean up only those objects after terminal state and retry quiescence if that cleanup was approved. No wildcard deletion or historical-data cleanup.
+1. An app sends an image, PDF or link to the API in `main/`.
+2. The API records the analysis in Upstash Redis and queues a signed job in QStash.
+3. The coordinator (`main/api/coordinator`) reads the list and queues the wines.
+4. The worker (`worker/api/chunk-worker`) looks them up. QStash flow control, retries and handing off when time runs out keep the work bounded.
+5. Results are saved and served by the API in `main/`.
 
-### Rollback and retention
+Both projects check QStash's signature before accepting a job. Worker failures come back through signed calls to `api/worker-failure`.
 
-Private queued jobs depend on the credential and immutable main deployment that created them. Keep that private-capable deployment, credential, store, and signing configuration available until all its jobs are terminal and retries are quiescent. Do not rotate the credential to a different store while those jobs are active.
+**Always set `CHUNK_WORKER_BASE_URL`.** `main/api/chunk-worker` can process jobs too, so leaving it out silently moves the work into the main project, with different isolation and capacity.
 
-A rollback to pre-private code attempts public uploads. It will fail while its credential still points to a private store. Changing only BLOB_UPLOAD_ACCESS to public is likewise not a validated rollback. Returning to public uploads requires a compatible public-store credential and explicit approval for that privacy change; preserve the separate immutable private-capable deployment and its credential for in-flight private jobs. Prefer a known private-capable rollback build or an actual tested maintenance mechanism. An invalid OCR provider value is not a maintenance switch.
+### Limits
 
-Private access does **not** implement retention. Successful uploaded images currently have no time-based deletion policy. Deployment retention settings do not delete Blob objects. Best-effort cleanup after a publish error runs only after terminal job-state persistence succeeds. An accepted publish followed by a queue-ID bookkeeping failure retains its source and returns the accepted analysis ID; an uncertain publish plus unavailable terminal persistence also retains the source. Those retained objects may need later operator reconciliation, not automatic deletion. This is not a general retention guarantee. Historical deletion and a future retention schedule require a separately agreed policy.
+- `main/api/coordinator.ts` and `worker/api/chunk-worker.ts` may run for 300 s, and everything else for 60 s. The worker sets `"fluid": true` because Vercel's Hobby plan allows 300 s only with Fluid compute.
+- With Fluid, several invocations can share one instance and one Chromium. They take turns through `VivinoBrowser`.
+- A worker starts new wines for up to 170 s by default (`SERVERLESS_WORKER_TIME_BUDGET_MS`), then hands off. One wine's lookup stops starting searches 60 s after its first result (`VIVINO_LOOKUP_BUDGET_MS`), or after 7 searches (`VIVINO_LOOKUP_MAX_SEARCHES`), again by default.
+- Each `vercel.json` sets `npm install`, `npm run vercel-build` and the output folder (`dist` for main, `.` for the worker). The coordinator's bundle includes the Tesseract files.
+- The `wine-rec` deployment also exposes worker-compatible routes. The worker's exposes only `chunk-worker` and `worker-failure`.
+
+## Environment
+
+Never retrieve, print, commit or copy environment values into this repo. The Vercel CLI can list names and scopes. Change them only with approval.
+
+### Main application: `wine-rec`
+
+- **Queue and state:** `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `QSTASH_URL`, `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY`
+- **Reaching the worker:** `CHUNK_WORKER_BASE_URL`, `CHUNK_WORKER_VERCEL_AUTOMATION_BYPASS_SECRET`
+- **Uploads:** `BLOB_READ_WRITE_TOKEN`. For private uploads only: `BLOB_UPLOAD_ACCESS` and `BLOB_PRIVATE_READ_WRITE_TOKEN` ([Private uploads](#private-uploads))
+- **OCR and browser:** `OCR_PROVIDER`, `OCR_SPACE_API_KEY`, `CHROMIUM_PACK_URL`
+- **Lookups:** `WINE_PROFILE_PROVIDER_ORDER`, `ENABLE_VIVINO_DIRECT`, `VIVINO_DIRECT_DELAY_MS`, `VIVINO_DIRECT_MAX_RETRIES`, `VIVINO_DIRECT_BACKOFF_MS`, `VIVINO_DIRECT_FETCH_TASTES`
+- **Capacity:** `ANALYSIS_CANDIDATE_CONCURRENCY`, `SERVERLESS_WORKER_MAX_PARALLEL`, `SERVERLESS_WORKER_INITIAL_JITTER_MAX_SECONDS`
+- **Upstash keepalive (optional, Production only, not set):** `CRON_SECRET`. When set, Vercel sends it with the weekly cron and the route requires it. See the README, "Keeping the Upstash database active".
+
+`VERCEL_URL` comes from Vercel. The code uses it as the coordinator's address, and as the worker's only when `CHUNK_WORKER_BASE_URL` is missing. The worker address and its bypass secret must belong to the same environment.
+
+### Dedicated worker: `wine-rec-chunk-worker`
+
+The same **queue and state**, **uploads**, **OCR and browser** and **lookups** variables, plus:
+
+- **Time budget:** `SERVERLESS_WORKER_TIME_BUDGET_MS`
+- **After Vivino refuses access (optional):** `VIVINO_BLOCK_RETRY_DELAY_SECONDS` (default 300), `VIVINO_BLOCK_RETRY_LIMIT` (default 2). A smoke-test Preview doesn't hand off
+
+Several capacity settings exist only in Production. Keep it that way, and don't assume a Preview has them.
+
+## Linking the CLI
+
+Link each project folder separately, and only to the existing project of the same name:
+
+```bash
+cd main && vercel link           # wine-rec
+cd ../worker && vercel link      # wine-rec-chunk-worker
+```
+
+Check the project name and folder before accepting. Linking only creates the ignored `.vercel/project.json`; it doesn't deploy or change anything. Never copy another clone's `.vercel` folder or credentials, and never run `vercel` from the repository root (the folder that holds `main/` and `worker/`), where it could create a third project.
+
+## Build and check
+
+Run these before deploying:
+
+```bash
+bash scripts/check.sh            # tests and type checks, after npm ci in main/ and worker/
+cd main && npm run vercel-build
+cd ../worker && npm run vercel-build
+```
+
+For a change that affects deployment, also test the whole flow outside Production:
+
+1. Confirm the addresses of the main Preview and its worker Preview, and that `CHUNK_WORKER_BASE_URL` points at that worker.
+2. Submit an analysis with a representative test image that isn't private.
+3. Check that it reaches the coordinator, queues the wines, gets the worker's results and returns an answer.
+4. If it stalls or fails, read both projects' logs.
+5. Judge Vivino matching separately. A rule-based estimate shows the fallback works, not that Vivino does.
+
+`shared/scripts/benchmark-preview-analysis.sh` can send a test analysis to an address you give it. It doesn't check the routing in step 1.
+
+## Preview tests on the shared Upstash
+
+A Preview uses Production's Redis credential, memory, command and bandwidth allowance and QStash account. Setting `WINE_REC_NAMESPACE=preview:<label>` on both projects, with `WINE_REC_PREVIEW_ROLE=app` or `worker`, keeps its keys apart but isn't an access limit. **Never claim that a Preview test can't affect Production.** Code: `main/src/deployment-scope.ts`, `main/src/preview-publish-budget.ts`.
+
+**Settings every Preview needs**
+
+- The same fixed `WINE_REC_NAMESPACE` on both projects. A Preview refuses to start without it. Production must leave it unset, and refuses to start with it.
+- `CHUNK_WORKER_BASE_URL` on the app must be the worker's immutable deployment address. The code rejects aliases and branch addresses.
+
+**Two kinds of Preview**
+
+- **Smoke test (the default):** one worker, no handoffs, retries or callbacks. Both projects need the same `WINE_REC_PREVIEW_PUBLISH_LIMIT` (1 to 6) and `WINE_REC_PREVIEW_EXPIRES_AT` (within 24 hours, written exactly like `2026-12-24T18:00:00.000Z`). Each analysis uses two of those publications, one for the coordinator and one for the worker. One with an uncertain result counts as spent. The limit and the time are fixed when first used: changing them later makes publishing fail and doesn't reset the count. A crash or a Redis outage can still leave a job to clean up by hand. It doesn't prove reliability.
+- **Like Production:** set `WINE_REC_PREVIEW_PRODUCTION_PARITY=true` on both. This removes the publication limit and turns retries and handoffs back on, so your own usage checks are the only protection for Production's quota. Also give the Preview Production's capacity settings (`SERVERLESS_WORKER_MAX_PARALLEL`, `SERVERLESS_WORKER_INITIAL_JITTER_MAX_SECONDS`), and the worker `CHUNK_WORKER_VERCEL_AUTOMATION_BYPASS_SECRET` so its handoffs reach the protected Preview. Keys stay in the namespace.
+
+**Before testing**
+
+- Check each deployment's real project, environment and reviewed commit. An address alone doesn't prove it's a Preview.
+- Get Russell's approval for each batch of tests. An allowance left over from an earlier batch doesn't carry over.
+- Before each image, confirm that the app and worker deployments are the intended pair and that no earlier job or retry is pending.
+- Use only approved test images that aren't private, one analysis at a time. Their Blob links are public.
+
+**Protect Production's QStash quota.** Before each image:
+
+1. Check the account's usage in the US region. Production's traffic counts in the same total.
+2. Leave at least 990 of the 1,000 daily attempts for Production: stop if the account's total so far, plus the most the test could still use, is over 10.
+3. Also stop if usage can't be reconciled, or if limits, cost or access have changed.
+
+Check again after each image. Don't assume the count resets at midnight. An image that ran is used up, so don't retry it. Trust the usage counters, not the code, because the vendor could still deliver a message twice.
+
+**Cleaning up**
+
+- Record the exact job, message and Blob ids. Once the job has ended and the queue is quiet, delete only those. Never use SCAN, FLUSH, prefix listing or any queue-wide or Blob-wide cleanup, and don't touch older uploads.
+- Never delete or reset `qstash-smoke-budget:v1`, not even during cleanup or a rollback.
+- Redis keys expire after 24 hours, but Blob objects don't. If a cleanup fails, sort it out rather than covering it with another upload.
+- Don't change the namespace, addresses, code or credentials until queued work has finished. Changing them isn't a safe rollback.
+
+Offline proofs, on a temporary local Valkey (`VALKEY_SERVER_BIN` required): `main/scripts/test-redis-namespace.py`, `main/scripts/test-preview-budget.py`.
+
+## Private uploads
+
+New uploads can go to private Vercel Blob storage. Deploying the code doesn't turn this on.
+
+- `BLOB_UPLOAD_ACCESS=private` makes the coordinator upload privately and queue only `uploads/<job-id>`. The worker checks that the path matches its job and rejects mixed references.
+- Leaving it unset, or `public`, keeps today's public links. Any other value fails, and a private upload or read never falls back to public.
+- Private uploads use their own credential, `BLOB_PRIVATE_READ_WRITE_TOKEN`, which must belong to a **private store**. Leave `BLOB_READ_WRITE_TOKEN` on the public store, for public uploads and rollback. Changing the setting doesn't convert the existing public store.
+- Older jobs with public links or embedded images still work. A private job is always read privately, whatever the current setting.
+- The worker reads the wines from Redis, not the image, so don't give it the private store's credential unless a verified code path needs it. Keep the source the same in both folders.
+- Turning this on is no reason to reveal Blob links, fetch or move older images, replace the shared public credential or remove the public store.
+
+### Trying it on a Preview
+
+First get approval for the exact commit, the paired Preview projects, a new private Preview store, settings limited to that branch, the test images, and deleting only the new test objects. Check the free plan's limits at that time, and don't accept a paid upgrade.
+
+1. Leave Production alone. Use a separate private store and a separate Preview Redis database that only this pair shares.
+2. Limit the private token (`BLOB_PRIVATE_READ_WRITE_TOKEN`) and `BLOB_UPLOAD_ACCESS=private` to that main Preview branch. Don't connect the store to all environments. Keep the public credential and Production's settings.
+3. If the worker's Preview is cancelled by the Ignored Build Step, use its **Redeploy** dialog and untick **Use project's Ignore Build Step** for that one build. Don't change the setting itself. Check that the target is Preview and the commit is right before submitting anything. Don't redeploy the old Production worker, and don't assume an API override of `projectSettings` is temporary.
+4. Once the worker Preview is ready, set `CHUNK_WORKER_BASE_URL`, the protection bypass, signed QStash callbacks and the pair's own Preview Redis. Use `ENABLE_VIVINO_DIRECT=false`, `WINE_PROFILE_PROVIDER_ORDER=rule-based` and `OCR_PROVIDER=tesseract-js`.
+5. Submit only the approved images. Check private upload and read, no public read of the raw image, the coordinator-to-worker path, cancellation, the displayed result and older queued jobs. A rule-based result tests the pipeline, not Vivino.
+6. Check where objects were stored and what the queue referenced. If cleanup was approved, delete only the recorded test objects once jobs and retries are finished. No wildcard deletes.
+
+### Rolling back
+
+A queued private job needs the credential and the exact main deployment that created it. Keep that deployment, credential, store and signing setup until all its jobs and retries are finished, and don't switch the credential to another store meanwhile.
+
+**Two things that look like a rollback but aren't:** going back to code from before private uploads, and only setting `BLOB_UPLOAD_ACCESS=public`. Public uploads fail if `BLOB_READ_WRITE_TOKEN` points at a private store. Going back needs a public store's credential and Russell's approval of the privacy change, with the private-capable deployment kept for unfinished jobs. Prefer a known build that supports private uploads. Setting an invalid `OCR_PROVIDER` isn't a way to pause the app.
+
+### Nothing deletes uploads automatically
+
+Private storage doesn't add an expiry. Uploaded images stay until someone deletes them, and Vercel's deployment retention doesn't touch them. After some failed or uncertain jobs the image is kept on purpose, for a person to check (`createUploadAnalysis` in `main/src/api-handlers.ts`). Deleting older uploads or adding a schedule needs a separate decision.

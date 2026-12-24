@@ -88,7 +88,7 @@ function parseNonNegativeIntegerEnv(name: string, fallback: number): number {
 const SERVERLESS_WORKER_TIME_BUDGET_MS = parsePositiveIntegerEnv(
   "SERVERLESS_WORKER_TIME_BUDGET_MS",
   // chunk-worker runs on Fluid compute (worker/vercel.json "fluid": true)
-  // with maxDuration 300. A wine's Vivino lookup can take ~110 s worst case
+  // with maxDuration 300 (Hobby allows 300 only with Fluid). A wine's Vivino lookup can take ~110 s worst case
   // (browser start, up to VIVINO_LOOKUP_MAX_SEARCHES searches at ~12 s each
   // inside VIVINO_LOOKUP_BUDGET_MS, one in-flight search and its taste data),
   // so only start a new wine in the first 170 s.
@@ -432,6 +432,7 @@ export async function createUploadAnalysis(input: {
   } catch {
     // QStash already accepted the job. Tracking failure must not delete its
     // input, mark it failed, or tell the caller to submit a duplicate upload.
+    // The caller still gets the analysis ID.
     console.warn("[uploads] Queue accepted; message tracking write failed", id);
   }
 
@@ -1123,6 +1124,10 @@ async function processJobWorker(payload: JobWorkerJobPayload, store: JobStore): 
 async function stopJobForProviderBlock(jobId: string, store: JobStore, error: ProviderAccessBlockedError): Promise<void> {
   // Persist terminal state before asynchronous cleanup. Atomic store guards
   // prevent late workers, completions, or redeliveries from reviving this job.
+  // Worker and candidate display records are best-effort and may lag this job
+  // state. Requests already sent can't be recalled; other processes stop once
+  // they read the terminal state. The guarantee that every worker stops still
+  // depends on a reliable durable store.
   let persisted = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 // Optional Python test-only runtime, never a live Redis connection. Install the
 // pinned packages listed in scripts/test-redis-terminal.py or point this variable
 // at an isolated --target installation. The author validation ran every Lua case.
+// When changing the Redis Lua, confirm this test ran rather than skipped.
 const env = { ...process.env, PYTHONPATH: [process.env.WINE_REC_FAKEREDIS_PATH, process.env.PYTHONPATH].filter(Boolean).join(delimiter) };
 const available = spawnSync("python3", ["-c", "import fakeredis, lupa"], { env }).status === 0;
 describe("actual terminal Redis Lua transitions (offline)", () => {

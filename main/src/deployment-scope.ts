@@ -1,5 +1,7 @@
 // Namespaces prevent accidental collisions. They are NOT an access-control
 // boundary when Preview and Production share an Upstash full-access token.
+// Production keeps legacy job:* keys and queued payloads: no migration and no
+// fallback reads.
 export function deploymentScope(env: NodeJS.ProcessEnv = process.env) {
   const namespace = env.WINE_REC_NAMESPACE ?? "";
   if (namespace && !/^preview:[a-z0-9][a-z0-9-]{0,47}$/.test(namespace)) {

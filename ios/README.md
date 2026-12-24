@@ -1,31 +1,57 @@
-# Wine Rec iPhone App
+# Wine Rec iPhone app
 
-This folder contains the SwiftUI source scaffold for the iPhone app.
+The SwiftUI iPhone app for Wine Rec, for Russell.
 
-## Current state
+## Status
 
-- The app source is implemented against the post-Vercel API contract.
-- The default backend target is `https://wine-rec.vercel.app`.
-- iOS simulator builds are verified in this workspace with `xcodebuild`.
+Runs from Xcode or the simulator against https://wine-rec.vercel.app; branch `master`.
 
-## To run once Xcode is installed
+## How it works
 
-1. Install full `Xcode.app`.
-2. Run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.
-3. Install `xcodegen` with `brew install xcodegen`, or create the project manually in Xcode.
-4. From `ios`, run `xcodegen generate`.
-5. Open `WineRec.xcodeproj`.
-6. If you want to point the app at a non-production backend, set the Xcode scheme environment variable `WINE_REC_API_BASE_URL`.
-7. For simulator-based local development, use `http://127.0.0.1:3001`.
-8. Run against the simulator or a LAN/tunneled backend for a physical device.
+The app uses the same API as the web app. By default it talks to Production; the setting `WINE_REC_API_BASE_URL` points it elsewhere.
 
-## Automated checks (no local Xcode needed)
+## Layout
 
-`.github/workflows/ios.yml` runs on GitHub's macOS runners for `claude/ios-*` branches, pull requests that touch `ios/`, and on demand. It:
+- `WineRec/`: the SwiftUI source. `project.yml`: what `xcodegen` builds the project from.
+- `Tests/`: checks that run without Xcode's test runner. `WineRecUITests/`: UI tests and their sample images.
 
-- compiles and runs the plain-Swift checks (`ios/Tests/TasteEvidenceCheck.swift`, `ios/Tests/OCRLayoutCheck.swift`);
-- runs Apple Vision on `ios/WineRecUITests/Fixtures/two-column-wine-list.jpg` and checks the left column is read before the right (`ios/Tests/VisionLayoutProbe.swift`);
-- starts the isolated local API (`main`: `npm run dev:isolated`) so UI tests never send analyses to Production;
-- builds the app and runs the UI tests on an iPhone simulator, then uploads screenshots, the `.xcresult` bundle and the API log as the `ios-test-results` artifact.
+## Setup
 
-UI tests read these runner variables (pass them to `xcodebuild` with a `TEST_RUNNER_` prefix): `WINE_REC_UI_TEST_API_BASE_URL`, `WINE_REC_UI_TEST_WINE_LIST_URL`, `WINE_REC_UI_TEST_ESTIMATES_ONLY`, `WINE_REC_EXTERNAL_TEST_IMAGE_PATH`, `WINE_REC_SCREENSHOT_DIR`. Without them the tests use Production as before.
+1. Install the full `Xcode.app`, then run `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.
+2. Run `brew install xcodegen`, then `xcodegen generate` in `ios/`. (You can also create the project by hand in Xcode.)
+3. Open `WineRec.xcodeproj` and run it.
+
+To use another backend, set `WINE_REC_API_BASE_URL` in the Xcode scheme: `http://127.0.0.1:3001` for a local API in the simulator, or a network or tunnel address for a real phone.
+
+## Usage
+
+Run it from Xcode. `xcodebuild` also builds it for the simulator where full Xcode is installed.
+
+## Operations
+
+**Checks run on GitHub** (`.github/workflows/ios.yml`), so you don't need Xcode for them. The workflow runs:
+
+- on pushes to `claude/ios-*` branches that touch `ios/`, `main/` or the workflow;
+- on pull requests that touch `ios/`;
+- by hand.
+
+**A push to `master` doesn't run it.** Start it by hand after changing the app.
+
+**Before you act**
+
+- UI tests run outside that workflow use Production unless you point them elsewhere.
+
+## More
+
+- [Main README](../README.md), [DEPLOYMENT.md](../DEPLOYMENT.md). Vault `10 Projects/Wine Rec.md`.
+
+## What the GitHub checks do
+
+One job (`vision-ocr`) scores Apple's text recognition on test images and fails if using word positions makes any of them worse. The other builds and tests the app:
+
+1. Compile and run the plain Swift checks (`Tests/TasteEvidenceCheck.swift`, `Tests/OCRLayoutCheck.swift`).
+2. Run Apple's text recognition on `WineRecUITests/Fixtures/two-column-wine-list.jpg` and check that the left column is read before the right (`Tests/VisionLayoutProbe.swift`).
+3. Start the isolated local API (`npm run dev:isolated`), so UI tests never send analyses to Production.
+4. Build the app, run the UI tests in a simulator, and upload screenshots, the `.xcresult` bundle and the API log as `ios-test-results`.
+
+UI tests read these variables; pass them to `xcodebuild` with the prefix `TEST_RUNNER_`: `WINE_REC_UI_TEST_API_BASE_URL`, `WINE_REC_UI_TEST_WINE_LIST_URL`, `WINE_REC_UI_TEST_ESTIMATES_ONLY`, `WINE_REC_EXTERNAL_TEST_IMAGE_PATH`, `WINE_REC_SCREENSHOT_DIR`.

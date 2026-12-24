@@ -732,6 +732,9 @@ export function App() {
     return promise;
   }
 
+  // Next (not picking a photo) starts the upload while the taste step is set.
+  // Results shows "Uploading photo" as its first step, or skips to Running OCR if
+  // it already finished. The picker and taste views show no upload status, by design.
   function trackEagerUpload(promise: Promise<CreateAnalysisResponse>, kind: "file" | "url") {
     const upload = createEagerUpload(promise,
       (id) => getJson(`/api/analyses/${id}/cancel`, { method: "POST" }), kind);

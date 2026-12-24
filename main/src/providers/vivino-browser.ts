@@ -556,6 +556,8 @@ export function vivinoSearchUrl(query: string, includeNonBuyable: boolean): stri
     : `https://www.vivino.com/search/wines?q=${q}`;
 }
 
+/** One per process. Under Fluid compute, concurrent invocations share this
+ * Chromium and take turns through a single browser-task slot. */
 export class VivinoBrowser {
   private static instance: VivinoBrowser | null = null;
   private browser: Browser | null = null;

@@ -8,6 +8,8 @@ import {
 
 // Weekly Vercel cron (see main/vercel.json) that keeps the free Upstash Redis
 // database from being archived for inactivity.
+// Thursdays 16:00 UTC (Hobby fires sometime within that hour): about four pings
+// per 30-day archive window. Crons run only on Production.
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   if (req.method !== "GET") {
     return sendMethodNotAllowed(res, "GET", req.method);
